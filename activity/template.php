@@ -634,10 +634,10 @@ if ($pageDescription === '') {
 <div class="container actd-article">
   <section class="actd-card">
     <div class="actd-card__head">
-      <h2>
+      <p>
         <i class="fa-solid fa-file-lines"></i>
-        <?= detailEscape($labels['description']) ?>
-      </h2>
+      <?= detailEscape($labels['description']) ?>
+          </p>
       <span class="actd-tag">01</span>
     </div>
 

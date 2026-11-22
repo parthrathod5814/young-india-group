@@ -23,7 +23,7 @@ $currentPage = basename($_SERVER['PHP_SELF']);
   <header class="header" id="header">
     <div class="header__inner">
 
-      <a href="index.html" class="brand">
+      <a href="index.php" class="brand">
         <img src="assets/logo.png" alt="Young India Group logo" class="brand__logo">
         <span class="brand__text">
           <strong>Young India Group – The Deven Rabari Foundation</strong>
