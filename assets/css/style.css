@@ -442,7 +442,7 @@ h1, h2, h3 { font-family: var(--font-heading); color: var(--purple-900); line-he
   width: 100%;
   margin: 0;
   aspect-ratio: 10 / 10.2;
-  max-height: 580px;
+  max-height: 550px;
   transform-style: preserve-3d;
   transition: transform 0.22s ease-out;
   will-change: transform;
@@ -639,7 +639,7 @@ h1, h2, h3 { font-family: var(--font-heading); color: var(--purple-900); line-he
   position: absolute;
   left: 0; right: 0; bottom: 0;
   z-index: 25;
-  padding: 0 20px 45px; /* kept your custom bottom position */
+  padding: 0 20px 20px; /* kept your custom bottom position */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -820,7 +820,7 @@ h1, h2, h3 { font-family: var(--font-heading); color: var(--purple-900); line-he
 
   .portrait__caption {
     z-index: 25;
-    padding: 0 10px 16px; /* fixed invalid -30px top padding; increase 16px to move higher */
+    padding: 0 10px 40px; /* fixed invalid -30px top padding; increase 16px to move higher */
     transform: none;
     -webkit-transform: none;
   }
@@ -1845,6 +1845,10 @@ h1, h2, h3 { font-family: var(--font-heading); color: var(--purple-900); line-he
 .volunteer-badge--green { color: var(--white); background: var(--green); }
 
 
+
+
+
+
 /* ---------- 3. FORM CONTROLS ---------- */
 .volunteer-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .volunteer-field { margin-bottom: 16px; }
@@ -1922,6 +1926,105 @@ h1, h2, h3 { font-family: var(--font-heading); color: var(--purple-900); line-he
 .volunteer-whatsapp { background: #1d8a4a; }
 .volunteer-whatsapp:hover { background: #166b3a; }
 
+
+
+
+
+/* Fix: Volunteer Forms + Office section on mobile */
+.volunteer-layout,
+.volunteer-layout * {
+  box-sizing: border-box;
+}
+
+.volunteer-layout {
+  width: 100%;
+  min-width: 0;
+}
+
+.volunteer-card,
+.volunteer-side,
+.volunteer-card--top,
+#volunteerForm {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.volunteer-card {
+  width: 100%;
+}
+
+.volunteer-field,
+.volunteer-row,
+.volunteer-field input,
+.volunteer-field select,
+.volunteer-field textarea {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 768px) {
+  .volunteer-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    width: 100%;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .volunteer-card {
+    width: 100%;
+    padding: 20px 16px;
+  }
+
+  .volunteer-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .volunteer-card__head,
+  .volunteer-office__head {
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .volunteer-card__head h2 {
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .volunteer-radios {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .volunteer-radio {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .volunteer-contact {
+    min-width: 0;
+    padding: 12px 10px;
+    gap: 10px;
+  }
+
+  .volunteer-contact > div {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .volunteer-contact strong {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+}
+
+@media (max-width: 380px) {
+  .volunteer-card {
+    padding: 16px 12px;
+  }
+}
 
 /* ---------- 5. RECOGNITION ---------- */
 .volunteer-recog__head { margin-bottom: 30px; text-align: center; }

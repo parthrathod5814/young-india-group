@@ -88,147 +88,140 @@ function writeBackupSettings(string $path, array $settings): bool
     return rename($temporaryPath, $path);
 }
 
+function getSchemaObjects(PDO $pdo): array
+{
+    $objects = [];
+    $views = $pdo->query("SHOW FULL TABLES WHERE Table_type = 'VIEW'")->fetchAll(PDO::FETCH_NUM);
+    foreach ($views as $row) {
+        $name = (string) $row[0];
+        $result = $pdo->query('SHOW CREATE VIEW ' . quoteIdentifier($name))->fetch(PDO::FETCH_ASSOC);
+        $ddl = '';
+        foreach (($result ?: []) as $key => $value) {
+            if (is_string($value) && stripos(ltrim($value), 'CREATE') === 0) { $ddl = $value; break; }
+        }
+        if ($ddl !== '') $objects[] = ['type' => 'VIEW', 'name' => $name, 'ddl' => $ddl];
+    }
+
+    $routines = $pdo->query("SELECT ROUTINE_NAME, ROUTINE_TYPE FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() ORDER BY ROUTINE_TYPE, ROUTINE_NAME")->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($routines as $routine) {
+        $type = strtoupper((string) $routine['ROUTINE_TYPE']);
+        $name = (string) $routine['ROUTINE_NAME'];
+        $stmt = $pdo->query('SHOW CREATE ' . ($type === 'FUNCTION' ? 'FUNCTION ' : 'PROCEDURE ') . quoteIdentifier($name));
+        $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+        $ddl = '';
+        foreach ($row as $key => $value) {
+            if (is_string($value) && stripos(ltrim($value), 'CREATE') === 0) { $ddl = $value; break; }
+        }
+        if ($ddl !== '') $objects[] = ['type' => $type, 'name' => $name, 'ddl' => $ddl];
+    }
+
+    $triggers = $pdo->query("SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = DATABASE() ORDER BY TRIGGER_NAME")->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($triggers as $nameValue) {
+        $name = (string) $nameValue;
+        $row = $pdo->query('SHOW CREATE TRIGGER ' . quoteIdentifier($name))->fetch(PDO::FETCH_ASSOC) ?: [];
+        $ddl = '';
+        foreach ($row as $key => $value) {
+            if (is_string($value) && stripos(ltrim($value), 'CREATE') === 0) { $ddl = $value; break; }
+        }
+        if ($ddl !== '') $objects[] = ['type' => 'TRIGGER', 'name' => $name, 'ddl' => $ddl];
+    }
+
+    $events = $pdo->query("SELECT EVENT_NAME FROM information_schema.EVENTS WHERE EVENT_SCHEMA = DATABASE() ORDER BY EVENT_NAME")->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($events as $nameValue) {
+        $name = (string) $nameValue;
+        $row = $pdo->query('SHOW CREATE EVENT ' . quoteIdentifier($name))->fetch(PDO::FETCH_ASSOC) ?: [];
+        $ddl = '';
+        foreach ($row as $key => $value) {
+            if (is_string($value) && stripos(ltrim($value), 'CREATE') === 0) { $ddl = $value; break; }
+        }
+        if ($ddl !== '') $objects[] = ['type' => 'EVENT', 'name' => $name, 'ddl' => $ddl];
+    }
+    return $objects;
+}
+
+function removeObjectDefiner(string $ddl): string
+{
+    // Avoid requiring the original database account/DEFINER to exist on restore.
+    return preg_replace('/\\s+DEFINER\\s*=\\s*(`[^`]+`@`[^`]+`|[^\\s]+)\\s*/i', ' ', $ddl, 1) ?? $ddl;
+}
+
 function createSqlBackup(PDO $pdo, string $directory, string $type, string $note): array
 {
     $tables = getBaseTables($pdo);
     $rowCounts = [];
-
     foreach ($tables as $table) {
-        $stmt = $pdo->query('SELECT COUNT(*) FROM ' . quoteIdentifier($table));
-        $rowCounts[$table] = (int) $stmt->fetchColumn();
+        $rowCounts[$table] = (int) $pdo->query('SELECT COUNT(*) FROM ' . quoteIdentifier($table))->fetchColumn();
     }
-
+    $objects = getSchemaObjects($pdo);
     $createdAt = date('Y-m-d H:i:s');
     $fileName = 'backup_' . date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.sql';
     $filePath = $directory . DIRECTORY_SEPARATOR . $fileName;
-
     $metadata = [
+        'format_version' => 2,
         'type' => $type,
         'created_at' => $createdAt,
         'note' => $note,
         'row_counts' => $rowCounts,
         'tables' => $tables,
+        'objects' => array_map(static fn($o) => ['type' => $o['type'], 'name' => $o['name']], $objects),
     ];
-
-    $metadataJson = json_encode(
-        $metadata,
-        JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
-    );
-
-    if ($metadataJson === false) {
-        throw new RuntimeException('Could not encode backup metadata.');
-    }
-
+    $metadataJson = json_encode($metadata, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    if ($metadataJson === false) throw new RuntimeException('Could not encode backup metadata.');
     $handle = fopen($filePath, 'xb');
-
-    if ($handle === false) {
-        throw new RuntimeException('Could not create the backup file.');
-    }
-
+    if ($handle === false) throw new RuntimeException('Could not create the backup file.');
     @chmod($filePath, 0600);
-
     try {
         $header = implode("\n", [
             '-- Young India Group database backup',
             '-- Generated: ' . $createdAt,
             '-- Type: ' . strtoupper($type),
             '-- Metadata-Base64: ' . base64_encode($metadataJson),
-            '--',
-            '-- Restore warning: this dump replaces matching tables and their data.',
-            '',
-            'SET FOREIGN_KEY_CHECKS=0;',
-            '',
+            '-- Format-Version: 2',
+            '-- Safe recovery: existing tables and records are preserved.',
+            '', 'SET FOREIGN_KEY_CHECKS=0;', ''
         ]);
-
         writeBackupBytes($handle, $header);
-
         foreach ($tables as $table) {
             $quotedTable = quoteIdentifier($table);
-
-            writeBackupBytes(
-                $handle,
-                "\n-- --------------------------------------------------------\n"
-                . '-- Table: ' . str_replace(["\r", "\n"], '', $table) . "\n"
-                . 'DROP TABLE IF EXISTS ' . $quotedTable . ";\n"
-            );
-
-            $createStmt = $pdo->query('SHOW CREATE TABLE ' . $quotedTable);
-            $createRow = $createStmt->fetch(PDO::FETCH_NUM);
-
-            if (!isset($createRow[1])) {
-                throw new RuntimeException('Could not read a table definition.');
-            }
-
-            writeBackupBytes($handle, $createRow[1] . ";\n\n");
-
+            writeBackupBytes($handle, "\n-- --------------------------------------------------------\n-- Table: " . str_replace(["\r", "\n"], '', $table) . "\n");
+            $createRow = $pdo->query('SHOW CREATE TABLE ' . $quotedTable)->fetch(PDO::FETCH_NUM);
+            if (!isset($createRow[1])) throw new RuntimeException('Could not read table definition: ' . $table);
+            // DROP is retained for compatibility with legacy/full restores, but safe recovery ignores it.
+            writeBackupBytes($handle, 'DROP TABLE IF EXISTS ' . $quotedTable . ";\n" . $createRow[1] . ";\n\n");
             $dataStmt = $pdo->query('SELECT * FROM ' . $quotedTable);
             $columns = [];
-
             for ($i = 0; $i < $dataStmt->columnCount(); $i++) {
-                $columnMeta = $dataStmt->getColumnMeta($i);
-                if (isset($columnMeta['name'])) {
-                    $columns[] = (string) $columnMeta['name'];
-                }
+                $meta = $dataStmt->getColumnMeta($i);
+                if (isset($meta['name'])) $columns[] = (string) $meta['name'];
             }
-
-            if (!$columns) {
-                continue;
-            }
-
-            $quotedColumns = implode(
-                ', ',
-                array_map('quoteIdentifier', $columns)
-            );
-
+            if (!$columns) continue;
+            $quotedColumns = implode(', ', array_map('quoteIdentifier', $columns));
             while ($record = $dataStmt->fetch(PDO::FETCH_ASSOC)) {
                 $values = [];
-
                 foreach ($columns as $column) {
                     $value = $record[$column] ?? null;
-
-                    if ($value === null) {
-                        $values[] = 'NULL';
-                        continue;
-                    }
-
+                    if ($value === null) { $values[] = 'NULL'; continue; }
                     $quotedValue = $pdo->quote((string) $value);
-                    if ($quotedValue === false) {
-                        throw new RuntimeException('Could not encode a database value.');
-                    }
-
+                    if ($quotedValue === false) throw new RuntimeException('Could not encode a database value.');
                     $values[] = $quotedValue;
                 }
-
-                writeBackupBytes(
-                    $handle,
-                    'INSERT INTO ' . $quotedTable
-                    . ' (' . $quotedColumns . ') VALUES ('
-                    . implode(', ', $values) . ");\n"
-                );
+                writeBackupBytes($handle, 'INSERT INTO ' . $quotedTable . ' (' . $quotedColumns . ') VALUES (' . implode(', ', $values) . ");\n");
             }
-
             writeBackupBytes($handle, "\n");
         }
-
-        writeBackupBytes($handle, "\nSET FOREIGN_KEY_CHECKS=1;\n");
-
-        if (!fflush($handle)) {
-            throw new RuntimeException('Could not finish writing the backup file.');
+        // Encode each programmable object as a single comment line; routine bodies may contain semicolons.
+        foreach ($objects as $object) {
+            $payload = json_encode($object, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            if ($payload === false) throw new RuntimeException('Could not encode a schema object.');
+            writeBackupBytes($handle, '-- YIG-OBJECT-BASE64: ' . base64_encode($payload) . "\n");
         }
+        writeBackupBytes($handle, "\nSET FOREIGN_KEY_CHECKS=1;\n");
+        if (!fflush($handle)) throw new RuntimeException('Could not finish writing the backup file.');
     } catch (Throwable $e) {
-        fclose($handle);
-        @unlink($filePath);
-        throw $e;
+        fclose($handle); @unlink($filePath); throw $e;
     }
-
     fclose($handle);
-
-    return [
-        'file' => $fileName,
-        'path' => $filePath,
-        'metadata' => $metadata,
-        'size' => filesize($filePath) ?: 0,
-    ];
+    return ['file' => $fileName, 'path' => $filePath, 'metadata' => $metadata, 'size' => filesize($filePath) ?: 0];
 }
 
 function readBackupMetadata(string $path): array
